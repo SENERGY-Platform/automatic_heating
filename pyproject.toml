@@ -4,8 +4,8 @@ name = "automatic-heating"
 version = "0.0.0"
 requires-python = "==3.10.*"
 dependencies = [
-    "operator-lib @ git+https://github.com/SENERGY-Platform/analytics-operator-lib-python@v1.14.0",
-    "pandas<2",
+    "operator-lib @ git+https://github.com/SENERGY-Platform/analytics-operator-lib-python@v1.17.0",
+    "pandas==2.2.3",
     "numpy==1.26.4",
     "scikit-learn==1.3.0",
     "python-dotenv==1.0.0",

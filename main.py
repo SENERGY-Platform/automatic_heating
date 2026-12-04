@@ -331,6 +331,30 @@ class Operator(MLOperator):
         # No output time of its own, as before the port: the producer stamps it.
         return None, {"predictions": json.dumps(confidence_list)}, None
 
+    def correct(self, data, selector, device_id, timestamp, correction):
+        # `recent` holds the openings seen live and not yet in a model, each by its time, so an opening whose
+        # point is corrected to closed, or deleted, is taken out of it. A corrected point that opens a window is
+        # not added: whether it is an opening depends on the state before it, which is not kept. If the point is
+        # the last one processed, the stored state of the window follows its new value. A correction of an earlier
+        # point leaves the state as it is, and nothing is sent: a trained model and the predictions of the day do
+        # not change.
+        self._ensure_loaded()
+        utc_ns = to_utc_ns(timestamp)
+        window_open = None if data is None else self._window_open(data["window_open"])
+        changed = False
+        with self._lock:
+            if utc_ns in self.recent and window_open is not True:
+                self.recent = [t for t in self.recent if t != utc_ns]
+                changed = True
+            if utc_ns == self.last_timestamp and window_open is not None and window_open != self.window_was_open:
+                self.window_was_open = window_open
+                changed = True
+            if changed:
+                self._save_state()
+        logger.info(f"correction of {device_id} at {timestamp.isoformat()} "
+                    f"{'changed' if changed else 'left'} the state, source: {correction.source}")
+        return None
+
     def check_for_new_day(self, last_timestamp: pd.Timestamp, current_timestamp: pd.Timestamp):
         if current_timestamp.date() > last_timestamp.date():
             return True
