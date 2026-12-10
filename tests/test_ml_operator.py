@@ -595,6 +595,40 @@ class TestState(OperatorTestCase):
         _, result = self.infer(restarted, None, "2026-01-15 00:01:00", window_open=True)
         self.assertEqual([r["stopping_time"] for r in self.predictions(result)], ["2026-01-15T05:50:00Z"])
 
+    def test_a_training_cut_off_by_a_restart_is_repeated(self):
+        op = self.operator()
+        self.train(op, history=[], now="2026-01-12 12:00:00")
+        clock.set_fixed(None)
+        self.infer(op, None, "2026-01-12 23:59:00", window_open=False)
+        self.infer(op, None, "2026-01-13 00:00:35", window_open=False)
+        self.assertTrue(op.need_retraining(None))
+
+        # Evicted before the training registered a model: the new pod has the day change stored already.
+        restarted = self.operator()
+        self.infer(restarted, None, "2026-01-13 00:01:30", window_open=False)
+        self.assertTrue(restarted.need_retraining(None))
+        self.assertFalse(restarted.need_retraining(None))
+
+    def test_a_trained_day_is_not_trained_again_after_a_restart(self):
+        op = self.operator()
+        self.infer(op, None, "2026-01-13 00:00:35", window_open=False)
+        self.train(op, history=[], now="2026-01-13 00:01:00")
+        clock.set_fixed(None)
+
+        restarted = self.operator()
+        self.infer(restarted, None, "2026-01-13 00:05:00", window_open=False)
+        self.assertFalse(restarted.need_retraining(None))
+
+    def test_a_restart_flagged_day_trained_by_init_is_not_trained_again(self):
+        op = self.operator()
+        self.infer(op, None, "2026-01-13 00:00:35", window_open=False)
+
+        restarted = self.operator()
+        self.train(restarted, history=[], now="2026-01-13 00:01:00")
+        clock.set_fixed(None)
+        self.infer(restarted, None, "2026-01-13 00:02:00", window_open=False)
+        self.assertFalse(restarted.need_retraining(None))
+
     def test_stop_saves_the_last_timestamp(self):
         op = self.operator()
         self.infer(op, None, "2026-01-12 07:00:00", window_open=False)

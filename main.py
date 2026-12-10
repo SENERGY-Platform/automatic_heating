@@ -143,7 +143,13 @@ class Operator(MLOperator):
                 os.makedirs(self.config.data_path, exist_ok=True)
             except OSError as ex:
                 logger.error(f"cannot create {self.config.data_path}: {ex}")
-            self.recent, self.last_timestamp, self.window_was_open = self._load_state()
+            self.recent, self.last_timestamp, self.window_was_open, self.trained_day = self._load_state()
+            # A restart between the first message of a day and the end of its training, as an eviction
+            # during the training, would otherwise leave the day untrained: its day change is already stored.
+            today = to_wall_time(to_utc_ns(clock.now())).date()
+            if (self.last_timestamp is not None and to_wall_time(self.last_timestamp).date() == today
+                    and self.trained_day != today):
+                self.retrain = True
             self._loaded = True
 
     def _load_state(self):
@@ -156,17 +162,19 @@ class Operator(MLOperator):
                 last = state["last_timestamp"]
                 # Absent in the state of earlier versions.
                 was_open = state.get("window_open")
+                trained = state.get("trained_day")
                 return (recent, (None if last is None else int(last)),
-                        was_open if isinstance(was_open, bool) else None)
+                        was_open if isinstance(was_open, bool) else None,
+                        None if trained is None else datetime.date.fromisoformat(trained))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as ex:
                 logger.error(f"ignoring unreadable state in {path}: {ex}")
-                return [], None, None
+                return [], None, None, None
         try:
             legacy_last = load(self.config.data_path, LEGACY_LAST_TIMESTAMP_FILE)
         except Exception as ex:
             logger.error(f"ignoring unreadable {LEGACY_LAST_TIMESTAMP_FILE}: {ex}")
             legacy_last = None
-        return [], (None if legacy_last is None else wall_time_to_utc_ns(legacy_last)), None
+        return [], (None if legacy_last is None else wall_time_to_utc_ns(legacy_last)), None, None
 
     def _save_state(self):
         # Caller holds the lock. Replacing the file keeps the previous state if writing fails halfway.
@@ -175,7 +183,8 @@ class Operator(MLOperator):
         try:
             with open(tmp_path, "w") as f:
                 json.dump({"recent": self.recent, "last_timestamp": self.last_timestamp,
-                           "window_open": self.window_was_open}, f)
+                           "window_open": self.window_was_open,
+                           "trained_day": None if self.trained_day is None else self.trained_day.isoformat()}, f)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_path, path)
@@ -253,6 +262,9 @@ class Operator(MLOperator):
                 self._history_retries = 0
                 self._retry_at = None
                 self.trained_day = to_wall_time(now).date()
+                # A day flagged at load and trained by init() before the first message needs no second training.
+                if self.trained_day == to_wall_time(to_utc_ns(clock.now())).date():
+                    self.retrain = False
             self._save_state()
         return openings_model
 
