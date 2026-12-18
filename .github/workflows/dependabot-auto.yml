@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MIN_AGE_DAYS: 0
+  MIN_AGE_DAYS: 3
   # Whether dependabot-rollout.yml rolls merged Go updates out to the senergy cluster.
   AUTO_ROLLOUT: 'false'
   # 'false' keeps the review and its label but leaves every merge to people, for a repository
@@ -366,14 +366,17 @@ jobs:
               rx = re.compile(pattern)
               return sum(len(rx.findall(p.read_text(errors="replace"))) for p in source(root))
 
+          # Without a declared backend, pip and uv build with setuptools (PEP 517).
           def backend(root):
+              found = None
               for p in root.rglob("pyproject.toml"):
                   if len(p.relative_to(root).parts) <= 2:
                       try:
-                          return tomllib.loads(p.read_text()).get("build-system", {}).get("build-backend")
+                          found = tomllib.loads(p.read_text()).get("build-system", {}).get("build-backend")
                       except tomllib.TOMLDecodeError:
                           return "unreadable"
-              return None
+                      break
+              return (found or "setuptools.build_meta").removesuffix(":__legacy__")
 
           def check(name, old, new, diff_size):
               hits = []
@@ -673,7 +676,7 @@ jobs:
           } > comment.md
           if [ "$TESTS" = success ] && [ -z "$GUARD" ] && [ "$verdict" = safe ] && [ "$AUTO_MERGE" != true ]; then
             echo >> comment.md
-            echo "Not merged automatically: merging is turned off in this repository (AUTO_MERGE), because a merge alone already reaches production. A person can merge it." >> comment.md
+            echo "Not merged automatically: merging is turned off in this repository (AUTO_MERGE). A person can merge it." >> comment.md
             gh pr comment "$PR" --body-file comment.md
           elif [ "$TESTS" = success ] && [ -z "$GUARD" ] && [ "$verdict" = safe ]; then
             echo >> comment.md
